@@ -1,0 +1,7 @@
+Build 2:
+Extend the script so it counts failures per IP address.
+
+1. Find all of the lines with failed passwords
+2. Of those failed lines, find the IP addresses
+3. Group the IP addresses
+
