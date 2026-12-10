@@ -6,13 +6,13 @@ Reads an SSH login log and reports failed password attempts, per IP address.
 `python main.py`
 
 ## Example output
-```Total number of failed attempts: 35
+`Total number of failed attempts: 35
 203.0.113.45: 14
 198.51.100.7: 9
 192.0.2.88: 5
 203.0.113.200: 3
 198.51.100.66: 2
-10.0.0.15: 2```
+10.0.0.15: 2`
 
 ## What I learned
 - How to separate line items in a text file based on a matching set of keywords.
