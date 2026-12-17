@@ -1,11 +1,15 @@
-from analyse import analyse_path, flag_ips
+from analyse import analyse_path, flag_ips, find_success_after_failures
 import pytest
+
+
+# test_analyse.py
+# Tests for analyse.py, using fake logs written to a temporary file
+# Run with: pytest -v
 
 
 def test_count_failures(tmp_path):
     log = tmp_path / "fake.log"
-    log.write_text("Failed password for root from 1.1.1.1\nAccepted password for alice from 2.2.2.2\nFailed password for bob from 1.1.1.1\nFailed password for carol from 3.3.3.3")
-    lines = log.read_text().splitlines()
+    log.write_text("Failed password for root from 1.1.1.1 port 22 ssh2\nAccepted password for alice from 2.2.2.2 port 22 ssh2\nFailed password for bob from 1.1.1.1 port 22 ssh2\nFailed password for carol from 3.3.3.3 port 22 ssh2")
     total, counts = analyse_path(log)
     assert total == 3
     assert counts == {"1.1.1.1": 2, "3.3.3.3": 1}
@@ -13,7 +17,7 @@ def test_count_failures(tmp_path):
 
 def test_line_with_no_readable_ip(tmp_path):
     log = tmp_path / "fake.log"
-    log.write_text("Failed password for root from 2001:db8::1 port 22 ssh2\nFailed password for bob from 1.1.1.1")
+    log.write_text("Failed password for root from unknown port 22 ssh2\nFailed password for bob from 1.1.1.1 port 22 ssh2")
     total, counts = analyse_path(log)
     assert total == 2
     assert counts == {"1.1.1.1": 1}
@@ -34,7 +38,7 @@ skipping odd lines. `caplog` lets you lock the warning in.
 
 def test_warns_on_unreadable_line(tmp_path, caplog):
     log = tmp_path / "fake.log"
-    log.write_text("Failed password for root from 2001:db8::1 port 22 ssh2\n")
+    log.write_text("Failed password for root from unknown port 22 ssh2\n")
 
     analyse_path(log)
 
@@ -71,5 +75,36 @@ def test_empty_file(tmp_path):
 
     assert total == 0
     assert counts == {}
+
+
+# Boundary case: exactly 5 failures before a success must be flagged (>=, not >)
+def test_success_after_failures_is_flagged(tmp_path):
+    log = tmp_path / "fake.log"
+    log.write_text("Failed password for root from 1.1.1.1 port ssh2\n" * 5
+                   + "Accepted password for root from 1.1.1.1 port 22 ssh2\n")
+    result = find_success_after_failures(log, threshold=5)
+    assert result == [("1.1.1.1", "root", 5)]
+
+
+# A login that comes BEFORE the failures is not a compromise
+def test_success_before_failures_not_flagged(tmp_path):
+    log = tmp_path / "fake.log"
+    log.write_text("Accepted password for root from 1.1.1.1 port 22 ssh2\n"
+                   + "Failed password for root from 1.1.1.1 port 22 ssh2\n" * 5)
+    result = find_success_after_failures(log, threshold=5)
+    assert result == []
+
+    # Safeguard for proving that all 5 failures were read, so the empty list
+    # comes from the ordering rule and not from unreadable data
+    total, counts = analyse_path(log)
+    assert counts == {"1.1.1.1": 5}
+
+
+def test_success_below_threshold_not_flagged(tmp_path):
+    log = tmp_path / "fake.log"
+    log.write_text("Failed password for root from 1.1.1.1 port 22 ssh2\n" * 2
+                   + "Accepted password for root from 1.1.1.1 port 22 ssh2\n")
+    result = find_success_after_failures(log, threshold=5)
+    assert result == []
 
 

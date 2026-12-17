@@ -8,8 +8,10 @@ import sys
 import logging
 
 
-# Matches an IPv4 address after the word "from". IPv6 addresses excluded.
-IP_PATTERN = re.compile(r"from (\d+\.\d+\.\d+\.\d+)")
+# Matches IPv4 (e.g., 10.0.0.15) and IPv6 (e.g., 2001:db8::1)
+IP_PATTERN = re.compile(r"from ([0-9a-fA-F:.]+) port")
+SUCCESS_PATTERN = re.compile(r"Accepted password for (\S+) from ([0-9a-fA-F:.]+) port")
+
 
 # IPs with this many failed logins or more gets flagged as suspicious
 THREAT_THRESHOLD = 5
@@ -52,6 +54,40 @@ def flag_ips(counts, threshold):
     return sorted(flagged_results, key=lambda item: item[1], reverse=True)
 
 
+def find_success_after_failures(path, threshold):
+    """Return (ip, user, failures_before) for each successful login from an IP that already
+    had `threshold` or more failed logins earlier in the file."""
+
+    failures_so_far = {}
+    suspicious = []
+
+    with open(path, "r") as log_file:
+        for line in log_file:
+            if "Failed password" in line:
+                ip_match = IP_PATTERN.search(line)
+                if ip_match:
+                    ip_address = ip_match.group(1)
+                    failures_so_far[ip_address] = failures_so_far.get(ip_address, 0) + 1
+                else:
+                    logging.warning("Could not find an IP in failed login line: %s", line.strip())
+
+            elif "Accepted password" in line:
+                success_match = SUCCESS_PATTERN.search(line)
+
+                if success_match:
+                    username = success_match.group(1)  # e.g, "root"
+                    ip_address = success_match.group(2)  # e.g., "10.0.0.15"
+                    prior_failures = failures_so_far.get(ip_address, 0)
+
+                    if prior_failures >= threshold:
+                        suspicious.append((ip_address, username, prior_failures))
+
+                else:
+                    logging.warning("Could not parse accepted login line: %s", line.strip())
+
+    return suspicious
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="Count the number of failed SSH logins in a log file.")
@@ -63,6 +99,7 @@ def main():
     # File error handling before the analysis is run
     try:
         total, counts = analyse_path(args.logfile)
+        compromises = find_success_after_failures(args.logfile, args.threshold)
 
     except FileNotFoundError:
         # Errors go to stderr, and exit code 1 tells other programmes this failed
@@ -70,7 +107,7 @@ def main():
         sys.exit(1)
 
     except PermissionError:
-        # Gives the user a Python traceback
+        # Gives the user an error instead of a Python traceback
         print(f"Error: No permission to read {args.logfile}", file=sys.stderr)
         sys.exit(1)
 
@@ -80,16 +117,24 @@ def main():
     for ip, n in sorted(counts.items(), key=lambda item: item[1], reverse=True):
         print(f"{ip}: {n}")
 
-    # Use the user's threshold (args.threshold), the fixed default
+    # Use the user's threshold (args.threshold), not the fixed default
     flagged = flag_ips(counts, args.threshold)
     print(f"\nFlagged IPs ({args.threshold} or more failures):")
 
-    # An empty list is false; Prints the fallback when nothing is flagged
+    # An empty list is false; prints the fallback when nothing is flagged
     if flagged:
         for ip, n in flagged:
             print(f"{ip}: {n}")
     else:
         print("No IPs were flagged.")
+
+
+    print(f"\nSuccessful logins after {args.threshold} or more failures:\n")
+    if compromises:
+        for ip, user, failures_before in compromises:
+            print(f"{ip}: {user} after {failures_before} failures")
+    else:
+        print("None detected.")
 
 
 # Only run main() when this file is run directly, not when it is imported (e.g., by tests)
