@@ -1,0 +1,19 @@
+# Virtual environment
+.venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# Local test files
+ideas.txt
+test.log
+mathy.py
+test_mathy.py
+Notes.md
+fake.log
+api_practice.py
+report.json
+
+# Secrets
+.env

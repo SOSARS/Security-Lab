@@ -1,0 +1,43 @@
+{
+  "logfile": "auth_compromise.log",
+  "threshold": 5,
+  "total_failed_logins": 34,
+  "failures_per_ip": {
+    "198.51.100.7": 9,
+    "203.0.113.45": 8,
+    "203.0.113.99": 6,
+    "198.51.100.66": 5,
+    "192.0.2.88": 4,
+    "10.0.0.15": 2
+  },
+  "flagged_ips": [
+    {
+      "ip": "198.51.100.7",
+      "failures": 9
+    },
+    {
+      "ip": "203.0.113.45",
+      "failures": 8
+    },
+    {
+      "ip": "203.0.113.99",
+      "failures": 6
+    },
+    {
+      "ip": "198.51.100.66",
+      "failures": 5
+    }
+  ],
+  "successful_logins_after_failures": [
+    {
+      "ip": "203.0.113.45",
+      "user": "root",
+      "failures_before": 8
+    },
+    {
+      "ip": "198.51.100.66",
+      "user": "ubuntu",
+      "failures_before": 5
+    }
+  ]
+}

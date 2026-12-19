@@ -1,4 +1,4 @@
-from analyse import analyse_path, flag_ips, find_success_after_failures
+from analyse import analyse_path, flag_ips, find_success_after_failures, build_report
 import pytest
 
 
@@ -106,5 +106,47 @@ def test_success_below_threshold_not_flagged(tmp_path):
                    + "Accepted password for root from 1.1.1.1 port 22 ssh2\n")
     result = find_success_after_failures(log, threshold=5)
     assert result == []
+
+
+def test_build_report_normal():
+    # Fake inputs to test
+    counts = {"1.1.1.1": 5, "2.2.2.2": 1}
+    flagged = [("1.1.1.1", 5)]
+    compromises = [("1.1.1.1", "root", 5)]
+
+    # Call the build function
+    report = build_report("fake.log", 5, 6, counts, flagged, compromises)
+
+    # Check the result
+    assert report == {
+        "logfile": "fake.log",
+        "threshold": 5,
+        "total_failed_logins": 6,
+        "failures_per_ip": {"1.1.1.1": 5, "2.2.2.2": 1},
+        "flagged_ips": [{"ip": "1.1.1.1", "failures": 5}],
+
+        # Each tuple is reshaped into a dictionary with three labels
+        "successful_logins_after_failures": [
+            {"ip": "1.1.1.1", "user": "root", "failures_before": 5}
+        ],
+    }
+
+
+# An empty log (nothing found) must still produce a complete, valid report
+def test_build_report_empty():
+    counts = {}
+    flagged = []
+    compromises = []
+
+    report = build_report("fake.log", 5, 0, counts, flagged, compromises)
+
+    assert report == {
+        "logfile": "fake.log",
+        "threshold": 5,
+        "total_failed_logins": 0,
+        "failures_per_ip": {},
+        "flagged_ips": [],
+        "successful_logins_after_failures": []
+    }
 
 

@@ -1,11 +1,13 @@
 # analyse.py
 # Counts the number of failed SSH logins in a log file, in total and per IP address.
-# Usage (PowerShell): python analyse.py auth_sample.log
+# Usage (PowerShell): python analyse.py auth_sample.log --threshold 4 -r report.json
 
 import re
 import argparse
 import sys
 import logging
+import json
+from pathlib import Path
 
 
 # Matches IPv4 (e.g., 10.0.0.15) and IPv6 (e.g., 2001:db8::1)
@@ -13,7 +15,7 @@ IP_PATTERN = re.compile(r"from ([0-9a-fA-F:.]+) port")
 SUCCESS_PATTERN = re.compile(r"Accepted password for (\S+) from ([0-9a-fA-F:.]+) port")
 
 
-# IPs with this many failed logins or more gets flagged as suspicious
+# IPs with this many failed logins or more get flagged as suspicious
 THREAT_THRESHOLD = 5
 
 
@@ -22,7 +24,7 @@ def analyse_path(path):
     failed_count = 0
     counts = {}
 
-    with open(path, "r") as log_file:
+    with open(path, "r", encoding="utf-8", errors="replace") as log_file:
         for line in log_file:
             if "Failed password" in line:
                 # Count every failed line, even if no IP can be found in it
@@ -61,15 +63,15 @@ def find_success_after_failures(path, threshold):
     failures_so_far = {}
     suspicious = []
 
-    with open(path, "r") as log_file:
+    with open(path, "r", encoding="utf-8", errors="replace") as log_file:
         for line in log_file:
             if "Failed password" in line:
                 ip_match = IP_PATTERN.search(line)
                 if ip_match:
                     ip_address = ip_match.group(1)
                     failures_so_far[ip_address] = failures_so_far.get(ip_address, 0) + 1
-                else:
-                    logging.warning("Could not find an IP in failed login line: %s", line.strip())
+                # else:
+                #     logging.warning("Could not find an IP in failed login line: %s", line.strip())
 
             elif "Accepted password" in line:
                 success_match = SUCCESS_PATTERN.search(line)
@@ -88,12 +90,37 @@ def find_success_after_failures(path, threshold):
     return suspicious
 
 
+def build_report(logfile, threshold, total, counts, flagged, compromises):
+    """Return the findings as a dictionary, ready to save as JSON"""
+    return {
+        # json.dump() cannot serialise (organise in sequence) Path objects -> convert it string first
+        "logfile": str(logfile),
+        "threshold": threshold,
+        "total_failed_logins": total,
+        "failures_per_ip": dict(sorted(counts.items(), key=lambda item: item[1], reverse=True)),
+
+        # Reshapes (ip, count) tuples from flag_ips() into labelled objects
+        "flagged_ips": [
+            {"ip": ip, "failures": count}
+            for ip, count in flagged
+        ],
+
+        # Reshapes (ip, user, failures_before) tuples from find_success_after_failures() into labelled objects
+        "successful_logins_after_failures": [
+            {"ip": ip, "user": user, "failures_before": failures_before}
+            for ip, user, failures_before in compromises
+        ],
+    }
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="Count the number of failed SSH logins in a log file.")
     parser.add_argument("logfile", help="Path to the log file for analysis")
     parser.add_argument("-t", "--threshold", type=int, default=THREAT_THRESHOLD,
                         help="Flag IP addresses with this many failed logins or more (default: 5)")
+    parser.add_argument( "-r", "--report", default=None, type=Path,
+                         help="Save the findings as JSON to this path")
     args = parser.parse_args()
 
     # File error handling before the analysis is run
@@ -135,6 +162,33 @@ def main():
             print(f"{ip}: {user} after {failures_before} failures")
     else:
         print("None detected.")
+
+    # Optional: Build and save the report if the user passes -r/--report
+    if args.report:
+
+        # Build the full report dictionary
+        report_data = build_report(
+            args.logfile,
+            args.threshold,
+            total,
+            counts,
+            flagged,
+            compromises
+        )
+
+        try:
+            # Create parent directories if they do not exist yet (no error if they already do)
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+
+            # Write the dictionary out as formatted UTF-8 JSON (indent=2 for readable 2-space nesting)
+            with args.report.open("w", encoding="utf-8") as report_file:
+                json.dump(report_data, report_file, indent=2)
+
+        # OSError -> umbrella for problems with files (FileNotFoundError//PermissionError, etc.)
+        except OSError as error:
+            print(f"Error: could not write report to {args.report}: {error}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Report saved to {args.report}")
 
 
 # Only run main() when this file is run directly, not when it is imported (e.g., by tests)
